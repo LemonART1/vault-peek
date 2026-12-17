@@ -735,14 +735,18 @@ fn preview(state: &State, entry: FileEntry, query: &str) -> AppResult<Reply> {
             if mode == "info" {
                 return Ok(Reply::json(200, info));
             }
-            let side = if query_item(query, "full") == Some("1")
-                || image.width.max(image.height) <= image_view::LARGE_SIDE
-            {
-                image.width.max(image.height)
-            } else {
+            let longest = image.width.max(image.height);
+            let side = if query_item(query, "full") == Some("1") {
+                longest
+            } else if mode == "rgba" && longest > 2048 {
+                1536
+            } else if longest > image_view::LARGE_SIDE {
                 image_view::PREVIEW_SIDE
+            } else {
+                longest
             };
             let (width, height, pixels) = match image.pixels {
+                Pixels::Rgba8(data) if longest == side => (image.width, image.height, data),
                 Pixels::Rgba8(data) => {
                     image_view::downscale_rgba8(image.width, image.height, &data, side)
                 }

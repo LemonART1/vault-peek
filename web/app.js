@@ -321,8 +321,6 @@ async function showImage(response, id, signal) {
   }
   function draw() {
     if (signal.aborted) return;
-    tileCanvas.width = width;
-    tileCanvas.height = height;
     let rgba = data;
     if (channel !== "RGB" && !normal) {
       rgba = new Uint8ClampedArray(data.length);
@@ -332,10 +330,17 @@ async function showImage(response, id, signal) {
         rgba[i + 3] = 255;
       }
     }
-    tileContext.putImageData(new ImageData(rgba, width, height), 0, 0);
     canvas.width = tiled ? Math.min(width, 4096) * 3 : width;
     canvas.height = tiled ? Math.min(height, 4096) * 3 : height;
-    const n = tiled ? 3 : 1;
+    if (!tiled) {
+      context.putImageData(new ImageData(rgba, width, height), 0, 0);
+      resize();
+      return;
+    }
+    tileCanvas.width = width;
+    tileCanvas.height = height;
+    tileContext.putImageData(new ImageData(rgba, width, height), 0, 0);
+    const n = 3;
     const w = canvas.width / n;
     const h = canvas.height / n;
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) context.drawImage(tileCanvas, x * w, y * h, w, h);
@@ -350,7 +355,10 @@ async function showImage(response, id, signal) {
     target.style.width = canvas.width * factor + "px";
     target.style.height = canvas.height * factor + "px";
     target.style.transform = "translate(" + panX + "px," + panY + "px)";
-    last = width + " × " + height + "  /  " + Math.round(100 * factor) + "%";
+    const resolution = info.width + " × " + info.height;
+    const previewScale = width / info.width;
+    last = resolution + "  /  " + Math.round(100 * factor * previewScale) + "%";
+    if (previewScale < 1) last += "  /  " + tr("scaledPreview");
     readout.textContent = last;
   }
   async function reload() {
@@ -445,7 +453,7 @@ async function showImage(response, id, signal) {
     const repeats = tiled ? 3 : 1;
     const x = Math.floor((event.clientX - bounds.x) / bounds.width * width * repeats) % width;
     const y = Math.floor((event.clientY - bounds.y) / bounds.height * height * repeats) % height;
-    if (x >= 0 && y >= 0) readout.textContent = last + "  /  " + x + ", " + y + "  /  RGBA " + data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4).join(" ");
+    if (width === info.width && x >= 0 && y >= 0) readout.textContent = last + "  /  " + x + ", " + y + "  /  RGBA " + data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4).join(" ");
   });
   draw();
   imageView = { fit, actual, zoom, setChannel };
@@ -710,8 +718,3 @@ try {
   installCatalog(initial);
   setInterval(() => api("state").then(installCatalog).catch(() => {}), 1500);
 } catch (error) { empty(strings.en[error.message] ? error.message : "internal_error"); }
-
-
-
-
-

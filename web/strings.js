@@ -75,6 +75,7 @@ export default {
     "fit": "Fit to view",
     "actual": "Actual size",
     "tiles": "Tile preview",
+    "scaledPreview": "Scaled preview",
     "normalMap": "Normal map",
     "mip": "Mip",
     "face": "Face",
@@ -194,6 +195,7 @@ export default {
     "fit": "Вписать",
     "actual": "Реальный размер",
     "tiles": "Повтор плиткой",
+    "scaledPreview": "Уменьшенная копия",
     "normalMap": "Карта нормалей",
     "mip": "Мип",
     "face": "Грань",
@@ -238,6 +240,3 @@ export default {
     "sample": "Съешь ещё этих мягких французских булок."
   }
 };
-
-
-
