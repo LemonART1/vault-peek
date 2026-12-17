@@ -16,6 +16,10 @@ name = "VaultPeek"
 path = "src/main.rs"
 
 [dependencies]
+getrandom = "0.3"
+rfd = { version = "0.15", default-features = false }
+serde_json = "1"
+tiny_http = "0.12"
 base64 = "0.22"
 gltf = { version = "1.4", default-features = false, features = ["utils"] }
 dds = { version = "0.2", default-features = false }
@@ -37,4 +41,6 @@ lto = "fat"
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+
 
