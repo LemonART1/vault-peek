@@ -38,9 +38,15 @@ pub fn glb(triangles: usize) -> Vec<u8> {
     bytes.resize(20 + padded, b' ');
     bytes.extend(((count * 12) as u32).to_le_bytes());
     bytes.extend(b"BIN\0");
-    for _ in 0..triangles {
+    let columns = triangles.isqrt().max(1);
+    let rows = triangles.div_ceil(columns).max(1);
+    let dx = 1.0 / columns as f32;
+    let dy = 1.0 / rows as f32;
+    for i in 0..triangles {
+        let x = (i % columns) as f32 * dx;
+        let y = (i / columns) as f32 * dy;
         bytes.extend(
-            [0.0f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+            [x, y, 0., x + dx, y, 0., x, y + dy, 0.]
                 .into_iter()
                 .flat_map(f32::to_le_bytes),
         );

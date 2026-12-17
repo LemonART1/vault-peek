@@ -6,8 +6,15 @@ mod fixtures;
 #[test]
 #[ignore = "Synthetic release benchmark"]
 fn synthetic_preview_timings() {
-    let directory = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
-    let root = directory.path();
+    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let directory = tempfile::tempdir_in(project).unwrap();
+    let kept = project.join("build/speed-fixtures");
+    let root = if std::env::var_os("VAULT_PEEK_SAVE_BENCH_FIXTURES").is_some() {
+        fs::create_dir_all(&kept).unwrap();
+        &kept
+    } else {
+        directory.path()
+    };
     let png = root.join("large.png");
     let rgba = image::RgbaImage::from_fn(4096, 4096, |x, y| {
         image::Rgba([(x / 16) as u8, (y / 16) as u8, ((x ^ y) / 16) as u8, 255])
@@ -16,7 +23,7 @@ fn synthetic_preview_timings() {
     let glb = root.join("million.glb");
     fs::write(&glb, fixtures::glb(1_000_000)).unwrap();
     let thumbs = root.join("strip");
-    fs::create_dir(&thumbs).unwrap();
+    fs::create_dir_all(&thumbs).unwrap();
     let pattern = image_view::encode_png(64, 64, &[200; 64 * 64 * 4]).unwrap();
     for index in 0..2000 {
         fs::write(thumbs.join(format!("tile{index}.png")), &pattern).unwrap();
