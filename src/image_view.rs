@@ -9,7 +9,7 @@ use std::io::Cursor;
 use std::path::Path;
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-use image::{DynamicImage, ImageEncoder, ImageReader, Rgba32FImage, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageReader, Rgba32FImage, RgbaImage};
 
 use crate::dds_view::{self, DdsMeta};
 use crate::error::{AppError, AppResult, guard, io_error};
@@ -189,21 +189,7 @@ fn decode_image_inner(path: &Path, mip: u32, face: u32) -> AppResult<DecodedImag
     if metadata.len() > MAX_FILE_BYTES {
         return Err(AppError::new("image_too_large"));
     }
-    // Header check first: a forged PNG that claims huge dimensions is refused
-    // before any pixel buffer is allocated.
-    let reader = ImageReader::open(path)
-        .map_err(|error| io_error("image_corrupt", error))?
-        .with_guessed_format()
-        .map_err(|error| io_error("image_corrupt", error))?;
-    if let Ok((width, height)) = reader.into_dimensions() {
-        check_dimensions(width, height)?
-    }
-    let decoded = ImageReader::open(path)
-        .map_err(|error| io_error("image_corrupt", error))?
-        .with_guessed_format()
-        .map_err(|error| io_error("image_corrupt", error))?
-        .decode()
-        .map_err(|_| AppError::new("image_corrupt"))?;
+    let decoded = decode_checked(path, 4)?;
     let (width, height) = (decoded.width(), decoded.height());
     check_dimensions(width, height)?;
     let bits = bits_from_color(decoded.color());
@@ -227,19 +213,7 @@ fn decode_float_image(path: &Path, ext: &str) -> AppResult<DecodedImage> {
     if metadata.len() > MAX_FILE_BYTES {
         return Err(AppError::new("image_too_large"));
     }
-    let reader = ImageReader::open(path)
-        .map_err(|error| io_error("image_corrupt", error))?
-        .with_guessed_format()
-        .map_err(|error| io_error("image_corrupt", error))?;
-    if let Ok((width, height)) = reader.into_dimensions() {
-        check_dimensions(width, height)?;
-    }
-    let decoded = ImageReader::open(path)
-        .map_err(|error| io_error("image_corrupt", error))?
-        .with_guessed_format()
-        .map_err(|error| io_error("image_corrupt", error))?
-        .decode()
-        .map_err(|_| AppError::new("image_corrupt"))?;
+    let decoded = decode_checked(path, 16)?;
     let (width, height) = (decoded.width(), decoded.height());
     check_dimensions(width, height)?;
     let pixels = match decoded {
@@ -349,4 +323,23 @@ pub fn encode_png_rgba(path: &Path, width: u32, height: u32, rgba: &[u8]) -> App
 pub fn cursor_png(width: u32, height: u32, rgba: &[u8]) -> AppResult<Vec<u8>> {
     let _ = Cursor::new(&rgba);
     encode_png(width, height, rgba)
+}
+
+fn decode_checked(path: &Path, output_bytes: u64) -> AppResult<DynamicImage> {
+    let corrupt = |_| AppError::new("image_corrupt");
+    let reader = ImageReader::open(path)
+        .map_err(|e| io_error("image_corrupt", e))?
+        .with_guessed_format()
+        .map_err(|e| io_error("image_corrupt", e))?;
+    let mut decoder = reader.into_decoder().map_err(corrupt)?;
+    let (width, height) = decoder.dimensions();
+    check_dimensions(width, height)?;
+    let output = u64::from(width) * u64::from(height) * output_bytes;
+    if output.max(decoder.total_bytes()) > MAX_DECODED_BYTES {
+        return Err(AppError::new("image_too_large"));
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODED_BYTES);
+    decoder.set_limits(limits).map_err(corrupt)?;
+    DynamicImage::from_decoder(decoder).map_err(corrupt)
 }
