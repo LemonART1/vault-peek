@@ -102,12 +102,12 @@ async function choose(folder) {
 function refreshLabels() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-label]").forEach((node) => { node.textContent = tr(node.dataset.label); });
-  for (const [id, label, glyph] of [
+  for (const [id, label, glyph, visible] of [
     ["open-file", "openFile", "file"], ["open-folder", "openFolder", "folder"],
-    ["info", "information", "info"], ["settings", "settings", "settings"], ["help", "help", "help"],
-    ["previous", "previous", "back"], ["next", "next", "next"],
+    ["info", "information", "info"], ["settings", "settings", "settings", true], ["help", "help", "help", true],
+    ["previous", "previous", "back"], ["next", "next", "next"], ["clear", "clear"],
     ["copy", "copy"], ["reveal", "reveal"], ["close-dialog", "close", "close"],
-  ]) buttonContent($("#" + id), label, glyph);
+  ]) buttonContent($("#" + id), label, glyph, visible);
   for (const choice of ["en", "ru"]) $("#" + choice).setAttribute("aria-pressed", String(lang === choice));
   select($("#filter"), ["all", "image", "model", "audio", "font", "text"], filter, (value) => { filter = value; renderStrip(); }, "type");
   select($("#sort"), ["name", "typeSort", "sizeSort", "dateSort"], sort, (value) => { sort = value; renderStrip(); }, "name");
@@ -147,6 +147,7 @@ function renderStrip() {
   const fragment = document.createDocumentFragment();
   activeTiles = new Map();
   for (const { file, index } of rows) {
+    const holder = el("span", "tile");
     const tile = el("button");
     tile.type = "button";
     tile.title = file.name;
@@ -158,8 +159,11 @@ function renderStrip() {
       square.dataset.source = preview(idFor(index), { mode: "thumb" });
       observer.observe(square);
     }
+    const remove = button("remove", "close", safe(async () => { installCatalog(await api("remove", { index })); }));
+    remove.classList.add("remove");
+    holder.append(tile, remove);
     activeTiles.set(index, tile);
-    fragment.append(tile);
+    fragment.append(holder);
   }
   strip.replaceChildren(fragment);
   highlight();
@@ -641,16 +645,12 @@ const changeLanguage = (choice) => safe(async () => {
 })();
 
 function toggleInfo() { inspector.hidden = !inspector.hidden; renderInformation(); }
-function wake() {
-  document.body.classList.remove("idle");
-  clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => {
-    if (current !== null && !dialog.open && !document.querySelector(".chrome:hover")) document.body.classList.add("idle");
-  }, 6500);
-}
+function wake() { document.body.classList.remove("idle"); }
+window.vpRefresh = () => api("state").then(installCatalog).catch(() => {});
 const actions = {
   "open-file": () => choose(false), "open-folder": () => choose(true), info: toggleInfo,
   settings: () => showDialog("settings"), help: () => showDialog("help"), previous: () => navigate(-1), next: () => navigate(1),
+  clear: async () => { installCatalog(await api("clear")); },
   en: () => changeLanguage("en"), ru: () => changeLanguage("ru"),
   reveal: () => api("reveal", { id: idFor(current) }),
   copy: async () => {

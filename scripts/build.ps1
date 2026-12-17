@@ -44,7 +44,7 @@ function Get-DependencyNotices {
         '| Package | Version | Manifest license |'
         '| --- | --- | --- |'
     )
-    $allowed = '^(?:(?:MIT|Apache-2\.0|0BSD|BSD-[234]-Clause|ISC|Zlib|Unlicense)|[()/ ]|OR|AND)+$'
+    $allowed = '^(?:(?:MIT|Apache-2\.0|0BSD|BSD-[234]-Clause|ISC|Zlib|Unlicense|Unicode-3\.0|CC0-1\.0|MIT-0)|[()/ ]|OR|AND)+$'
     foreach ($package in ($Metadata.packages | Sort-Object name, version)) {
         if ($package.name -eq 'vault_peek') { continue }
         $license = $package.license
@@ -60,6 +60,10 @@ function Get-DependencyNotices {
         if (!$texts.Count -and $package.name -eq 'wuff' -and $package.version -eq '0.2.10') {
             # The packaged subcrate omits the workspace license at its recorded source revision.
             $texts = @(Get-Item -LiteralPath "$PSScriptRoot/license-sources/wuff-0.2.10-MIT.txt")
+        }
+        if (!$texts.Count -and $package.name -like 'webview2-com*') {
+            # These crates are published without the workspace LICENSE file.
+            $texts = @(Get-Item -LiteralPath "$PSScriptRoot/license-sources/webview2-rs-MIT.txt")
         }
         if (!$texts.Count) { throw "Missing license text for $($package.name) $($package.version)" }
         $destination = Join-Path $Staging "licenses/$($package.name)-$($package.version)"
@@ -100,6 +104,13 @@ try {
         Compress-Archive -Path "$stage/*" -DestinationPath $archive -Force
         $item = Get-Item -LiteralPath $archive
         Write-Host "Packaged $($item.Name) ($($item.Length) bytes)."
+        $iscc = @("$env:LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe", "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ($iscc) {
+            & $iscc "/DStage=$stage" "/DOut=$root/dist" "$PSScriptRoot/installer.iss" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed ($LASTEXITCODE)" }
+        } else {
+            Write-Host 'Inno Setup not found: skipped the installer.'
+        }
     } finally {
         $actual = (Resolve-Path -LiteralPath $stage).Path
         $parent = (Resolve-Path -LiteralPath $stageRoot).Path

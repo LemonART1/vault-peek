@@ -8,6 +8,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use glam::{Mat4, Vec3};
 use serde::Serialize;
 
+mod fbx;
+
 use crate::{
     error::{AppError, AppResult, guard},
     files::{extension_of, is_reparse_point},
@@ -163,6 +165,7 @@ pub fn inspect(path: &Path) -> AppResult<Mesh> {
                 std::str::from_utf8(&bytes).map_err(|_| corrupt())?,
                 directory,
             )?,
+            "fbx" => fbx::parse(&bytes, directory)?,
             "stl" => stl(&bytes)?,
             "ply" => ply(std::str::from_utf8(&bytes).map_err(|_| corrupt())?)?,
             _ => return Err(AppError::new("unsupported_format")),

@@ -24,7 +24,7 @@ use crate::{
     files::{self, FileEntry, FileKind},
     font,
     image_view::{self, Pixels},
-    model, text,
+    model, text, window,
 };
 
 #[derive(Default)]
@@ -118,6 +118,76 @@ impl State {
         next.generation = current.generation + 1;
         *current = next;
         Ok(())
+    }
+
+    /// Adds files or folders to the current list and selects the first new one.
+    fn add(&self, paths: &[PathBuf]) -> AppResult<()> {
+        let mut found = Vec::new();
+        for path in paths {
+            let path = path
+                .canonicalize()
+                .map_err(|e| io_error("file_not_found", e))?;
+            if path.is_dir() {
+                found.extend(files::scan_folder(&path, files::MAX_FILES)?.entries);
+            } else {
+                found.push(files::entry_for_file(&path)?);
+            }
+        }
+        let mut catalog = lock(&self.catalog);
+        if catalog.demo || catalog.error.is_some() {
+            *catalog = Catalog {
+                generation: catalog.generation,
+                ..Catalog::default()
+            };
+        }
+        let mut first = None;
+        for entry in found {
+            let index = match catalog
+                .files
+                .iter()
+                .position(|item| item.path == entry.path)
+            {
+                Some(index) => index,
+                None if catalog.files.len() >= files::MAX_FILES => {
+                    catalog.truncated = true;
+                    continue;
+                }
+                None => {
+                    catalog.files.push(entry);
+                    catalog.files.len() - 1
+                }
+            };
+            first.get_or_insert(index);
+        }
+        catalog.selected = first.or(catalog.selected);
+        catalog.generation += 1;
+        Ok(())
+    }
+
+    fn remove(&self, index: usize) {
+        let mut catalog = lock(&self.catalog);
+        if index < catalog.files.len() {
+            catalog.files.remove(index);
+            catalog.selected = match catalog.files.len() {
+                0 => None,
+                len => Some(index.min(len - 1)),
+            };
+            catalog.generation += 1;
+        }
+    }
+
+    /// Opens a path from outside: the folder context when nothing is open,
+    /// otherwise the file joins the current list.
+    fn open_or_add(&self, path: &Path) -> AppResult<()> {
+        let empty = {
+            let catalog = lock(&self.catalog);
+            catalog.files.is_empty() || catalog.demo || catalog.error.is_some()
+        };
+        if empty {
+            self.open(path)
+        } else {
+            self.add(&[path.to_path_buf()])
+        }
     }
 
     fn lookup(&self, id: &str) -> AppResult<FileEntry> {
@@ -245,13 +315,8 @@ pub fn run(options: Options) -> io::Result<()> {
     if options.serve_only {
         println!("{url}");
         io::stdout().flush()?;
-    } else if let Err(error) = open_window(&url, &folder) {
-        let _ = fs::remove_file(&record);
-        if options.demo {
-            let _ = fs::remove_dir_all(&demo_folder);
-        }
-        return Err(error);
     }
+    let mut launch_error = None;
     thread::scope(|scope| {
         for _ in 0..6 {
             let server = Arc::clone(&server);
@@ -279,9 +344,40 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
             });
         }
+        if !options.serve_only {
+            let dropped = Arc::clone(&state);
+            let shown = window::run(
+                &url,
+                &folder.join("webview"),
+                &state.stopping,
+                move |paths| {
+                    if let Err(error) = dropped.add(&paths) {
+                        let mut current = lock(&dropped.catalog);
+                        current.generation += 1;
+                        current.error = Some(error.code);
+                    }
+                },
+            );
+            // Without the WebView2 runtime fall back to an Edge app window and
+            // let the heartbeat end the session.
+            if shown.is_err()
+                && let Err(error) = open_window(&url, &folder)
+            {
+                launch_error = Some(error);
+            }
+            if shown.is_ok() || launch_error.is_some() {
+                state.stopping.store(true, Ordering::Relaxed);
+            }
+        }
     });
     if !options.serve_only {
         let _ = fs::remove_file(record);
+    }
+    if let Some(error) = launch_error {
+        if options.demo {
+            let _ = fs::remove_dir_all(&demo_folder);
+        }
+        return Err(error);
     }
     if let Some(drop) = lock(&state.drop_folder).take() {
         let _ = fs::remove_dir_all(drop);
@@ -597,7 +693,7 @@ fn post(request: &mut Request, state: &State) -> AppResult<Reply> {
         }
         "forward" => {
             if let Some(path) = body["path"].as_str()
-                && let Err(error) = state.open(Path::new(path))
+                && let Err(error) = state.open_or_add(Path::new(path))
             {
                 let mut current = lock(&state.catalog);
                 current.generation += 1;
@@ -608,15 +704,29 @@ fn post(request: &mut Request, state: &State) -> AppResult<Reply> {
         "pick-file" | "pick-folder" => {
             let _dialog = lock(&state.dialog);
             let dialog = rfd::FileDialog::new();
-            let result = if name == "pick-file" {
-                dialog.pick_file()
-            } else {
-                dialog.pick_folder()
-            };
-            if let Some(path) = result {
+            if name == "pick-file" {
+                if let Some(paths) = dialog.pick_files() {
+                    state.add(&paths)?;
+                }
+            } else if let Some(path) = dialog.pick_folder() {
                 state.open(&path)?;
             }
             json!(*lock(&state.catalog))
+        }
+        "remove" => {
+            if let Some(index) = body["index"].as_u64() {
+                state.remove(index as usize);
+            }
+            json!(*lock(&state.catalog))
+        }
+        "clear" => {
+            let mut catalog = lock(&state.catalog);
+            let generation = catalog.generation + 1;
+            *catalog = Catalog {
+                generation,
+                ..Catalog::default()
+            };
+            json!(*catalog)
         }
         "clear-cache" => {
             state.cache.clear()?;

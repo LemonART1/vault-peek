@@ -18,7 +18,7 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "bmp", "gif", "tga", "ico", "tif", "tiff", "dds", "exr", "hdr",
     "psd",
 ];
-pub const MODEL_EXTENSIONS: &[&str] = &["gltf", "glb", "obj", "stl", "ply"];
+pub const MODEL_EXTENSIONS: &[&str] = &["gltf", "glb", "obj", "fbx", "stl", "ply"];
 pub const AUDIO_EXTENSIONS: &[&str] = &["wav", "ogg", "flac", "mp3"];
 pub const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "woff2"];
 pub const TEXT_EXTENSIONS: &[&str] = &[
@@ -28,7 +28,7 @@ pub const TEXT_EXTENSIONS: &[&str] = &[
 ];
 /// Formats the program recognises but cannot open yet. They still appear in
 /// the strip so the viewer can explain itself instead of hiding the file.
-pub const UNSUPPORTED_EXTENSIONS: &[&str] = &["fbx"];
+pub const UNSUPPORTED_EXTENSIONS: &[&str] = &[];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -336,7 +336,7 @@ mod tests {
     fn extensions_classify() {
         assert_eq!(kind_of_extension("glb"), Some(FileKind::Model));
         assert_eq!(kind_of_extension("dds"), Some(FileKind::Image));
-        assert_eq!(kind_of_extension("fbx"), Some(FileKind::Unsupported));
+        assert_eq!(kind_of_extension("fbx"), Some(FileKind::Model));
         assert_eq!(kind_of_extension("exe"), None);
     }
 }
