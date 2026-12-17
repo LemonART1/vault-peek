@@ -8,6 +8,8 @@ const paths = {
   back: "m10 3-5 5 5 5",
   next: "m6 3 5 5-5 5",
   plus: "M3 8h10 M8 3v10",
+  play: "M5 3.5v9l7-4.5Z",
+  pause: "M5 3v10 M11 3v10",
   minus: "M3 8h10",
   fit: "M2 6V2h4 M10 2h4v4 M14 10v4h-4 M6 14H2v-4",
   tiles: "M2 2h12v12H2Z M6 2v12 M10 2v12 M2 6h12 M2 10h12",

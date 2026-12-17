@@ -462,7 +462,6 @@ async function showImage(response, id, signal) {
 function showAudio(id, value) {
   const view = el("div", "audio-view");
   const audio = el("audio");
-  audio.controls = true;
   audio.preload = "metadata";
   audio.src = media(id);
   if (value.peaks?.length) {
@@ -488,12 +487,40 @@ function showAudio(id, value) {
     view.append(wave);
     paint();
   }
-  const loop = el("input");
-  loop.type = "checkbox";
-  loop.onchange = () => { audio.loop = loop.checked; };
-  const label = el("label");
-  label.append(loop, " " + tr("loop"));
-  view.append(audio, label);
+  const play = el("button", "icon play-button");
+  const time = el("span", "audio-time");
+  const volume = el("input");
+  volume.type = "range";
+  volume.min = "0";
+  volume.max = "1";
+  volume.step = "0.01";
+  volume.value = "1";
+  volume.className = "volume";
+  volume.setAttribute("aria-label", tr("volume"));
+  volume.oninput = () => { audio.volume = Number(volume.value); };
+  const loop = el("button");
+  loop.setAttribute("aria-pressed", "false");
+  loop.textContent = tr("loop");
+  loop.onclick = () => {
+    audio.loop = !audio.loop;
+    loop.setAttribute("aria-pressed", String(audio.loop));
+  };
+  const clock = (seconds) => {
+    const total = Number.isFinite(seconds) ? Math.floor(seconds) : 0;
+    return Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0");
+  };
+  const refresh = () => {
+    const playing = !audio.paused;
+    play.replaceChildren(icon(playing ? "pause" : "play"));
+    play.setAttribute("aria-label", tr(playing ? "pause" : "play"));
+    time.textContent = clock(audio.currentTime) + " / " + clock(Number.isFinite(audio.duration) ? audio.duration : value.duration);
+  };
+  play.onclick = () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
+  for (const name of ["play", "pause", "ended", "timeupdate", "loadedmetadata"]) audio.addEventListener(name, refresh);
+  const controls = el("div", "audio-controls");
+  controls.append(play, time, el("span", "grow"), volume, loop);
+  refresh();
+  view.append(controls);
   viewport.replaceChildren(view);
 }
 
