@@ -185,12 +185,12 @@ function renderInformation() {
   rows.replaceChildren();
   if (!file) return;
   const fields = {
-    name: file.name, path: catalog.demo ? tr("demoFolder") + " / " + file.name : file.path.replace(/^\\\\\?\\/, ""),
+    name: file.name, path: catalog.demo || catalog.dropped ? tr(catalog.demo ? "demoFolder" : "droppedFolder") + " / " + file.name : file.path.replace(/^\\\\\?\\/, ""),
     size: units(file.size), modified: file.modified ? new Date(file.modified).toLocaleString(lang, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "",
   };
   for (const key of [
     "format", "width", "height", "bits", "color_space", "psd_channels", "vertices", "triangles",
-    "dimensions", "uv", "normals", "family", "subfamily", "glyph_count", "codec", "rate",
+    "dimensions", "materials", "textures", "uv", "normals", "family", "subfamily", "glyph_count", "codec", "rate",
     "channels", "duration", "peak", "encoding", "lines",
   ]) {
     const value = info[key];
@@ -433,7 +433,9 @@ async function showImage(response, id, signal) {
   tools.hidden = false;
   readout.hidden = false;
   stage.addEventListener("wheel", (event) => { if (!event.target.closest("#toolstrip")) { event.preventDefault(); zoom(event.deltaY < 0 ? 1.15 : 1 / 1.15); } }, { passive: false, signal });
-  window.addEventListener("resize", resize, { signal });
+  const observer = new ResizeObserver(resize);
+  observer.observe(stage);
+  signal.addEventListener("abort", () => observer.disconnect(), { once: true });
   canvas.addEventListener("pointerdown", (event) => { canvas.setPointerCapture(event.pointerId); drag = [event.clientX - panX, event.clientY - panY]; });
   canvas.addEventListener("lostpointercapture", () => { drag = undefined; });
   canvas.addEventListener("pointerleave", () => { readout.textContent = last; });
@@ -630,11 +632,57 @@ document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) do
 document.addEventListener("drop", (event) => {
   event.preventDefault();
   document.body.classList.remove("dragging");
-  const file = event.dataTransfer?.files[0];
-  const index = file ? catalog.files.findIndex((item) => item.name === file.name && item.size === file.size && item.modified === file.lastModified) : -1;
-  if (index < 0) notify("dropUnavailable");
-  else activate(index);
+  const entries = [...event.dataTransfer.items].map(item => item.webkitGetAsEntry?.()).filter(Boolean);
+  const selected = [...event.dataTransfer.files];
+  safe(async () => {
+    const files = entries.length ? await listDropped(entries) : selected;
+    if (!files.length) throw new Error("dropUnavailable");
+    if (files.length > 5000 || files.reduce((sum, file) => sum + file.size, 0) > 512 * 1024 * 1024) {
+      throw new Error("preview_limit");
+    }
+    const prefix = new Uint8Array(4);
+    new DataView(prefix.buffer).setUint32(0, files.length, true);
+    const segments = [prefix];
+    for (const file of files) {
+      const name = new TextEncoder().encode(file.name);
+      const entry = new Uint8Array(12);
+      const view = new DataView(entry.buffer);
+      view.setUint32(0, name.length, true);
+      view.setBigUint64(4, BigInt(file.size), true);
+      segments.push(entry, name, file);
+    }
+    document.body.classList.add("loading");
+    try {
+      const reply = await fetch("/api/drop", {method:"POST", headers:{"X-Token":token}, body:new Blob(segments)});
+      const result = await reply.json();
+      if (!reply.ok) throw new Error(result.error);
+      installCatalog(result);
+    } finally {
+      document.body.classList.remove("loading");
+    }
+  })();
 });
+
+async function listDropped(entries) {
+  const files = [];
+  const add = (entry) => new Promise((resolve, reject) => entry.file((file) => {
+    files.push(file);
+    if (files.length > 5000) reject(new Error("preview_limit"));
+    else resolve();
+  }, reject));
+  for (const entry of entries) {
+    if (entry.isFile) await add(entry);
+    if (entry.isDirectory) {
+      const reader = entry.createReader();
+      for (;;) {
+        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (!batch.length) break;
+        for (const child of batch) if (child.isFile) await add(child);
+      }
+    }
+  }
+  return files;
+}
 document.addEventListener("keydown", (event) => {
   wake();
   if (dialog.open || event.target.matches("input, select, textarea") || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -662,5 +710,8 @@ try {
   installCatalog(initial);
   setInterval(() => api("state").then(installCatalog).catch(() => {}), 1500);
 } catch (error) { empty(strings.en[error.message] ? error.message : "internal_error"); }
+
+
+
 
 

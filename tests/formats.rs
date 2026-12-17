@@ -151,3 +151,50 @@ fn scan_limit_filter_and_thumbnail_eviction() {
     image::save_buffer(&a, &[30; 36], 3, 3, image::ColorType::Rgba8).unwrap();
     assert_ne!(lookup, cache::key(&a).unwrap());
 }
+#[test]
+fn mp3_silence_and_invalid_mp3() {
+    let directory = folder();
+    let path = directory.path().join("silence.mp3");
+    let mut frame = [0; 417];
+    frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0xc0]);
+    fs::write(&path, frame.repeat(4)).unwrap();
+    let wave = audio::inspect(&path).unwrap();
+    assert_eq!((wave.rate, wave.channels, wave.peak), (44100, 1, 0.0));
+    fs::write(&path, b"invalid MP3").unwrap();
+    assert_eq!(audio::inspect(&path).unwrap_err().code, "audio_corrupt");
+}
+#[test]
+fn gltf_textures_are_loaded_and_contained() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    let dir = folder();
+    let path = dir.path().join("material.gltf");
+    let positions: Vec<_> = [0.0f32, 0., 0., 1., 0., 0., 0., 1., 0.]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let rgba = [120, 24, 40, 255];
+    let image = image_view::encode_png(1, 1, &rgba).unwrap();
+    fs::write(dir.path().join("color.png"), &image).unwrap();
+    let mut scene = json!({
+        "asset":{"version":"2.0"},
+        "buffers":[{"byteLength":36,"uri":format!("data:application/octet-stream;base64,{}", STANDARD.encode(positions))}],
+        "bufferViews":[{"buffer":0,"byteLength":36}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+        "materials":[{"pbrMetallicRoughness":{"baseColorTexture":{"index":0}}}],
+        "textures":[{"source":0}], "images":[{"uri":"color.png"}],
+        "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+        "nodes":[{"mesh":0,"translation":[3,4,5]}], "scenes":[{"nodes":[0]}], "scene":0
+    });
+    fs::write(&path, scene.to_string()).unwrap();
+    let mesh = model::inspect(&path).unwrap();
+    assert_eq!(mesh.info().bounds, [[3., 4., 5.], [4., 5., 5.]]);
+    assert_eq!((mesh.info().materials, mesh.info().textures), (1, 1));
+    assert!(mesh.to_bytes().ends_with(&image));
+    scene["images"][0]["uri"] = json!("../outside.png");
+    fs::write(&path, scene.to_string()).unwrap();
+    assert_eq!(
+        model::inspect(&path).err().unwrap().code,
+        "resource_forbidden"
+    );
+}

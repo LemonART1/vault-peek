@@ -18,6 +18,11 @@ export function mountModel(viewport, tools, data, info, settings, tr, button, se
   if (sizes[1]) geometry.setAttribute("normal", floats(sizes[1], 3));
   if (sizes[2]) geometry.setAttribute("uv", floats(sizes[2], 2));
   geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(data, offset, sizes[3]), 1));
+  offset += sizes[3] * 4;
+  const jsonSize = new DataView(data).getUint32(offset, true);
+  offset += 4;
+  const model = JSON.parse(new TextDecoder().decode(new Uint8Array(data, offset, jsonSize)));
+  offset += jsonSize;
   if (!sizes[1]) geometry.computeVertexNormals();
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); }
@@ -50,7 +55,29 @@ export function mountModel(viewport, tools, data, info, settings, tr, button, se
     normals: new THREE.MeshNormalMaterial(sided),
     uvCheck: new THREE.MeshBasicMaterial({ ...sided, map: checker }),
   };
-  const mesh = new THREE.Mesh(geometry, materials[settings.mode] ?? materials.lit);
+  const bitmaps = [];
+  let disposed = false;
+  const surfaces = model.textures.map((size) => {
+    const blob = new Blob([new Uint8Array(data, offset, size)]);
+    offset += size;
+    const map = new THREE.Texture();
+    map.colorSpace = THREE.SRGBColorSpace;
+    createImageBitmap(blob, { imageOrientation: "none" }).then((bitmap) => {
+      if (disposed) { bitmap.close(); return; }
+      bitmaps.push(bitmap);
+      map.image = bitmap;
+      map.flipY = false;
+      map.needsUpdate = true;
+    }).catch(() => {});
+    return map;
+  });
+  const authored = model.materials.map(({rgba, texture, metallic, roughness}) => new THREE.MeshStandardMaterial({
+    ...sided, color:new THREE.Color(...rgba.slice(0,3)), transparent:rgba[3] < 1, opacity:rgba[3],
+    metalness:metallic, roughness, map:sizes[2] && texture !== null ? surfaces[texture] : null,
+  }));
+  for (const group of model.groups) geometry.addGroup(group.offset, group.count, group.material);
+  const chooseMaterial = (mode) => mode === "lit" && authored.length ? authored : materials[mode] ?? materials.lit;
+  const mesh = new THREE.Mesh(geometry, chooseMaterial(settings.mode));
   const bounds = new THREE.Box3Helper(new THREE.Box3(new THREE.Vector3(...info.bounds[0]), new THREE.Vector3(...info.bounds[1])), 0x9a9a9f);
   bounds.visible = axes.visible = false;
   scene.add(mesh, grid, axes, bounds);
@@ -71,7 +98,7 @@ export function mountModel(viewport, tools, data, info, settings, tr, button, se
   observer.observe(holder);
   fit();
   resize();
-  const mode = select(document.createElement("select"), Object.keys(materials), settings.mode, (value) => { mesh.material = materials[value]; }, "model");
+  const mode = select(document.createElement("select"), Object.keys(materials), settings.mode, (value) => { mesh.material = chooseMaterial(value); }, "model");
   mode.querySelector('[value="uvCheck"]').disabled = !sizes[2];
   tools.append(mode, button("fit", "fit", fit));
   for (const [name, glyph, object] of [
@@ -94,11 +121,15 @@ export function mountModel(viewport, tools, data, info, settings, tr, button, se
   return {
     fit,
     dispose() {
+      disposed = true;
       observer.disconnect();
       renderer.setAnimationLoop(null);
       orbit.dispose();
       geometry.dispose();
       checker.dispose();
+      for (const surface of surfaces) surface.dispose();
+      for (const bitmap of bitmaps) bitmap.close();
+      for (const material of authored) material.dispose();
       for (const material of Object.values(materials)) material.dispose();
       for (const helper of [grid, axes, bounds]) {
         helper.geometry.dispose();
@@ -108,3 +139,4 @@ export function mountModel(viewport, tools, data, info, settings, tr, button, se
     },
   };
 }
+

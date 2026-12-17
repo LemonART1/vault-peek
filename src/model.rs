@@ -5,6 +5,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use glam::{Mat4, Vec3};
 use serde::Serialize;
 
 use crate::{
@@ -22,6 +23,9 @@ pub struct Mesh {
     pub normals: Vec<[f32; 3]>,
     pub uv: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
+    groups: Vec<DrawGroup>,
+    materials: Vec<Material>,
+    textures: Vec<Vec<u8>>,
 }
 
 #[derive(Serialize)]
@@ -30,9 +34,25 @@ pub struct ModelInfo {
     pub triangles: usize,
     pub normals: bool,
     pub uv: bool,
+    pub materials: usize,
+    pub textures: usize,
     pub bounds: [[f32; 3]; 2],
 }
 
+#[derive(Serialize)]
+struct Material {
+    rgba: [f32; 4],
+    texture: Option<usize>,
+    metallic: f32,
+    roughness: f32,
+}
+
+#[derive(Serialize)]
+struct DrawGroup {
+    offset: usize,
+    count: usize,
+    material: usize,
+}
 fn corrupt() -> AppError {
     AppError::new("model_corrupt")
 }
@@ -52,6 +72,8 @@ impl Mesh {
             triangles: self.indices.len() / 3,
             normals: !self.normals.is_empty(),
             uv: !self.uv.is_empty(),
+            materials: self.materials.len(),
+            textures: self.textures.len(),
             bounds: [min, max],
         }
     }
@@ -74,6 +96,17 @@ impl Mesh {
         }
         for value in &self.indices {
             bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let metadata = serde_json::json!({
+            "groups": self.groups,
+            "materials": self.materials,
+            "textures": self.textures.iter().map(Vec::len).collect::<Vec<_>>(),
+        })
+        .to_string();
+        bytes.extend_from_slice(&(metadata.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(metadata.as_bytes());
+        for texture in &self.textures {
+            bytes.extend_from_slice(texture);
         }
         bytes
     }
@@ -179,7 +212,14 @@ fn gltf(bytes: &[u8], directory: &Path) -> AppResult<Mesh> {
     let mut mesh = Mesh::default();
     let mut has_normals = true;
     let mut has_uv = true;
-    for primitive in document.meshes().flat_map(|mesh| mesh.primitives()) {
+    let meshes = scene_meshes(&document)?;
+    let mut materials = std::collections::HashMap::new();
+    let mut textures = std::collections::HashMap::new();
+    for (primitive, world) in meshes
+        .into_iter()
+        .flat_map(|(mesh, world)| mesh.primitives().map(move |primitive| (primitive, world)))
+    {
+        let offset = mesh.indices.len();
         if primitive.mode() != gltf::mesh::Mode::Triangles {
             return Err(AppError::new("unsupported_format"));
         }
@@ -190,9 +230,24 @@ fn gltf(bytes: &[u8], directory: &Path) -> AppResult<Mesh> {
         if count > MAX_VERTICES - base {
             return Err(AppError::new("preview_limit"));
         }
-        mesh.positions.extend(points);
+        if world == Mat4::IDENTITY {
+            mesh.positions.extend(points);
+        } else {
+            mesh.positions
+                .extend(points.map(|p| world.transform_point3(Vec3::from_array(p)).to_array()));
+        }
         if let Some(normals) = reader.read_normals().filter(|normal| normal.len() == count) {
-            mesh.normals.extend(normals);
+            if world == Mat4::IDENTITY {
+                mesh.normals.extend(normals);
+            } else {
+                let matrix = world.inverse().transpose();
+                mesh.normals.extend(normals.map(|normal| {
+                    matrix
+                        .transform_vector3(Vec3::from_array(normal))
+                        .normalize_or_zero()
+                        .to_array()
+                }));
+            }
         } else {
             has_normals = false;
         }
@@ -219,6 +274,59 @@ fn gltf(bytes: &[u8], directory: &Path) -> AppResult<Mesh> {
             }
         } else {
             mesh.indices.extend(base as u32..(base + count) as u32);
+        }
+        if world.determinant() < 0.0 {
+            for triangle in mesh.indices[offset..].as_chunks_mut::<3>().0 {
+                triangle.swap(1, 2);
+            }
+        }
+        let source = primitive.material();
+        let key = source.index();
+        let material = if let Some(&material) = materials.get(&key) {
+            material
+        } else {
+            if materials.len() >= 1024 {
+                return Err(AppError::new("preview_limit"));
+            }
+            let material = materials.len();
+            let pbr = source.pbr_metallic_roughness();
+            let texture = if let Some(texture) = pbr.base_color_texture() {
+                let image = texture.texture().source();
+                if let Some(&index) = textures.get(&image.index()) {
+                    Some(index)
+                } else {
+                    if textures.len() >= 64 {
+                        return Err(AppError::new("preview_limit"));
+                    }
+                    let bytes = gltf_texture(image.source(), &buffers, directory)?;
+                    allocated = allocated.checked_add(bytes.len()).ok_or_else(corrupt)?;
+                    if allocated as u64 > MAX_BYTES {
+                        return Err(AppError::new("preview_limit"));
+                    }
+                    let index = mesh.textures.len();
+                    textures.insert(image.index(), index);
+                    mesh.textures.push(bytes);
+                    Some(index)
+                }
+            } else {
+                None
+            };
+            mesh.materials.push(Material {
+                rgba: pbr.base_color_factor(),
+                texture,
+                metallic: pbr.metallic_factor(),
+                roughness: pbr.roughness_factor(),
+            });
+            materials.insert(key, material);
+            material
+        };
+        mesh.groups.push(DrawGroup {
+            offset,
+            count: mesh.indices.len() - offset,
+            material,
+        });
+        if mesh.groups.len() > 4096 {
+            return Err(AppError::new("preview_limit"));
         }
     }
     if !has_normals {
@@ -404,4 +512,71 @@ fn ply(text: &str) -> AppResult<Mesh> {
         polygon(&mut mesh, &face)?;
     }
     Ok(mesh)
+}
+
+fn scene_meshes(document: &gltf::Document) -> AppResult<Vec<(gltf::Mesh<'_>, Mat4)>> {
+    let Some(scene) = document
+        .default_scene()
+        .or_else(|| document.scenes().next())
+    else {
+        return Ok(document
+            .meshes()
+            .map(|mesh| (mesh, Mat4::IDENTITY))
+            .collect());
+    };
+    let mut stack: Vec<_> = scene.nodes().map(|node| (node, Mat4::IDENTITY)).collect();
+    let mut meshes = Vec::new();
+    let mut visited = 0;
+    while let Some((node, parent)) = stack.pop() {
+        visited += 1;
+        if visited + stack.len() > 16384 {
+            return Err(AppError::new("preview_limit"));
+        }
+        let world = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+        if !world.is_finite() {
+            return Err(corrupt());
+        }
+        if let Some(mesh) = node.mesh() {
+            meshes.push((mesh, world));
+        }
+        stack.extend(node.children().map(|child| (child, world)));
+    }
+    Ok(meshes)
+}
+
+fn gltf_texture(
+    source: gltf::image::Source<'_>,
+    buffers: &[Vec<u8>],
+    directory: &Path,
+) -> AppResult<Vec<u8>> {
+    let bytes = match source {
+        gltf::image::Source::View { view, .. } => {
+            let start = view.offset();
+            let end = start.checked_add(view.length()).ok_or_else(corrupt)?;
+            buffers
+                .get(view.buffer().index())
+                .and_then(|data| data.get(start..end))
+                .ok_or_else(corrupt)?
+                .to_vec()
+        }
+        gltf::image::Source::Uri { uri, .. } if uri.starts_with("data:") => {
+            let encoded = uri.split_once(";base64,").ok_or_else(corrupt)?.1;
+            STANDARD.decode(encoded).map_err(|_| corrupt())?
+        }
+        gltf::image::Source::Uri { uri, .. } => local_resource(directory, uri)?,
+    };
+    let format = image::guess_format(&bytes).map_err(|_| corrupt())?;
+    if !matches!(
+        format,
+        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+    ) {
+        return Err(AppError::new("unsupported_format"));
+    }
+    let (width, height) = image::ImageReader::with_format(std::io::Cursor::new(&bytes), format)
+        .into_dimensions()
+        .map_err(|_| corrupt())?;
+    if u64::from(width) * u64::from(height) > 64 * 1024 * 1024 {
+        return Err(AppError::new("preview_limit"));
+    }
+    Ok(bytes)
 }

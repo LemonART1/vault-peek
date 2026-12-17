@@ -48,6 +48,7 @@ struct Catalog {
     truncated: bool,
     error: Option<&'static str>,
     demo: bool,
+    dropped: bool,
 }
 
 struct State {
@@ -55,7 +56,9 @@ struct State {
     catalog: Mutex<Catalog>,
     folder: PathBuf,
     cache: ThumbnailCache,
+    waveforms: Mutex<std::collections::VecDeque<(String, Value)>>,
     dialog: Mutex<()>,
+    drop_folder: Mutex<Option<PathBuf>>,
     last_seen: Mutex<Instant>,
     stopping: AtomicBool,
 }
@@ -162,7 +165,7 @@ pub fn run(options: Options) -> io::Result<()> {
         .join("VaultPeek");
     let token = random_token()?;
     let folder = if options.serve_only {
-        folder.join("sessions").join(&token)
+        folder.join("sessions").join(random_token()?)
     } else {
         folder
     };
@@ -210,14 +213,16 @@ pub fn run(options: Options) -> io::Result<()> {
         .port();
     let state = Arc::new(State {
         catalog: Mutex::default(),
+        waveforms: Mutex::default(),
         cache: ThumbnailCache::new(folder.join("thumbs"), 200 * 1024 * 1024),
         dialog: Mutex::default(),
+        drop_folder: Mutex::default(),
         folder: folder.clone(),
         last_seen: Mutex::new(Instant::now() + Duration::from_secs(15)),
         stopping: AtomicBool::new(false),
         instance: Instance { port, token },
     });
-    let demo_folder = folder.join(format!("demo-{}", state.instance.token));
+    let demo_folder = folder.join(format!("demo-{}", random_token()?));
     if options.demo {
         demo::generate(&demo_folder)?;
     }
@@ -277,6 +282,9 @@ pub fn run(options: Options) -> io::Result<()> {
     });
     if !options.serve_only {
         let _ = fs::remove_file(record);
+    }
+    if let Some(drop) = lock(&state.drop_folder).take() {
+        let _ = fs::remove_dir_all(drop);
     }
     if options.demo {
         let _ = fs::remove_dir_all(demo_folder);
@@ -530,6 +538,11 @@ fn post(request: &mut Request, state: &State) -> AppResult<Reply> {
     if name == "ping" {
         return Ok(Reply::json(200, json!({})));
     }
+    if name == "drop" {
+        let folder = request.as_reader();
+        state.receive_drop(folder)?;
+        return Ok(Reply::json(200, json!(*lock(&state.catalog))));
+    }
     let mut bytes = Vec::new();
     request
         .as_reader()
@@ -768,8 +781,24 @@ fn preview(state: &State, entry: FileEntry, query: &str) -> AppResult<Reply> {
             reply.header("X-Model-Info", &json!(mesh.info()).to_string());
             return Ok(reply);
         }
-        FileKind::Audio if entry.ext == "wav" => json!(audio::inspect(&path)?),
-        FileKind::Audio => json!({}),
+        FileKind::Audio => {
+            let key = crate::cache::key(&path)?;
+            let cached = lock(&state.waveforms)
+                .iter()
+                .find(|(id, _)| *id == key)
+                .map(|(_, waveform)| waveform.clone());
+            if let Some(cached) = cached {
+                cached
+            } else {
+                let waveform = json!(audio::inspect(&path)?);
+                let mut cache = lock(&state.waveforms);
+                if cache.len() >= 64 {
+                    cache.pop_front();
+                }
+                cache.push_back((key, waveform.clone()));
+                waveform
+            }
+        }
         FileKind::Font => json!(font::inspect_font(&path)?),
         FileKind::Text => json!(text::read_text_preview(&path)?),
         FileKind::Other => json!(text::read_hex_preview(&path)?),
@@ -797,9 +826,11 @@ mod tests {
                 token: random_token().unwrap(),
             },
             catalog: Mutex::default(),
+            waveforms: Mutex::default(),
             folder: root.path().to_path_buf(),
             cache: ThumbnailCache::new(root.path().join("cache"), 1024),
             dialog: Mutex::default(),
+            drop_folder: Mutex::default(),
             last_seen: Mutex::new(Instant::now()),
             stopping: AtomicBool::new(false),
         };
@@ -868,4 +899,99 @@ fn translations_have_identical_nonempty_keys() {
             .chain(ru.values())
             .all(|entry| entry.as_str().is_some_and(|value| !value.trim().is_empty()))
     );
+}
+
+impl State {
+    fn receive_drop(&self, input: &mut dyn Read) -> AppResult<()> {
+        let mut active = lock(&self.drop_folder);
+        let token = random_token().map_err(|e| io_error("internal_error", e))?;
+        let next = self.folder.join(format!("drop-{token}"));
+        fs::create_dir(&next).map_err(|e| io_error("file_unreadable", e))?;
+        if let Err(error) = self.store_drop(input, &next) {
+            let _ = fs::remove_dir_all(&next);
+            return Err(error);
+        }
+        if let Some(previous) = active.replace(next) {
+            let _ = fs::remove_dir_all(previous);
+        }
+        Ok(())
+    }
+
+    fn store_drop(&self, input: &mut dyn Read, folder: &Path) -> AppResult<()> {
+        const BYTE_LIMIT: u64 = 512 * 1024 * 1024;
+        let invalid = || AppError::new("invalid_request");
+        let mut short = [0; 4];
+        input.read_exact(&mut short).map_err(|_| invalid())?;
+        let count = u32::from_le_bytes(short) as usize;
+        if !(1..=files::MAX_FILES).contains(&count) {
+            return Err(invalid());
+        }
+        let mut remaining = BYTE_LIMIT;
+        let mut first = None;
+        for _ in 0..count {
+            let mut length = [0; 8];
+            input
+                .read_exact(&mut short)
+                .and_then(|()| input.read_exact(&mut length))
+                .map_err(|_| invalid())?;
+            let name_size = u32::from_le_bytes(short) as usize;
+            let length = u64::from_le_bytes(length);
+            if length > remaining || !(1..=1024).contains(&name_size) {
+                return Err(AppError::new("preview_limit"));
+            }
+            let mut name = vec![0; name_size];
+            input.read_exact(&mut name).map_err(|_| invalid())?;
+            let name = std::str::from_utf8(&name).map_err(|_| invalid())?;
+            let stem = name
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim_end()
+                .to_ascii_uppercase();
+            let device = matches!(
+                stem.as_str(),
+                "CON" | "NUL" | "PRN" | "AUX" | "CONIN$" | "CONOUT$"
+            ) || ["COM", "LPT"].iter().any(|prefix| {
+                stem.strip_prefix(prefix).is_some_and(|suffix| {
+                    matches!(
+                        suffix,
+                        "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                    )
+                })
+            });
+            if device
+                || name.ends_with(['.', ' '])
+                || name
+                    .chars()
+                    .any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+            {
+                return Err(invalid());
+            }
+            let target = folder.join(name);
+            let mut output = File::options()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(|_| invalid())?;
+            let written = io::copy(&mut input.take(length), &mut output).map_err(|_| invalid())?;
+            if written != length {
+                return Err(invalid());
+            }
+            remaining -= length;
+            if first.is_none() {
+                first = Some(target);
+            }
+        }
+        let selected = if count == 1 {
+            first.as_deref().ok_or_else(invalid)?
+        } else {
+            folder
+        };
+        let mut next = Catalog::load(selected)?;
+        let mut catalog = lock(&self.catalog);
+        next.generation = catalog.generation + 1;
+        next.dropped = true;
+        *catalog = next;
+        Ok(())
+    }
 }

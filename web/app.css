@@ -129,3 +129,5 @@ dialog::backdrop { background: var(--window); opacity: .7; }
 .property.path dd { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--secondary); }
 #library { flex-basis: 88px; }
 #strip .preview { height: 48px; }
+body.clean header, body.clean #library, body.clean #inspector { display: none !important; }
+body.clean.left-layout { display: flex; }

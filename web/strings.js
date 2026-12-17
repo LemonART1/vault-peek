@@ -2,6 +2,7 @@ export default {
   "en": {
     "information": "Information",
     "demoFolder": "Demo",
+    "droppedFolder": "Dropped files",
     "openFile": "Open file",
     "openFolder": "Open folder",
     "settings": "Settings",
@@ -22,6 +23,8 @@ export default {
     "mipmaps": "Mip levels",
     "psd_channels": "Layers / channels",
     "vertices": "Vertices",
+    "materials": "Materials",
+    "textures": "Textures",
     "triangles": "Triangles",
     "normals": "Normals",
     "uv": "UV",
@@ -47,7 +50,7 @@ export default {
     "reveal": "Show in folder",
     "intro": "Preview game development files",
     "drop": "Drop a file here, or choose a file or folder.",
-    "dropUnavailable": "This file cannot be opened from a browser drop. Use Open file or Open folder.",
+    "dropUnavailable": "No files were available in the drop.",
     "image": "Images",
     "model": "Models",
     "audio": "Audio",
@@ -100,6 +103,7 @@ export default {
     "preview_limit": "The file exceeds the preview limit.",
     "file_too_large": "The file exceeds the preview limit.",
     "image_too_large": "The image exceeds the decode limit.",
+    "invalid_request": "Invalid request.",
     "internal_error": "Could not show this preview.",
     "settings_error": "Could not save preferences.",
     "webgl_error": "WebGL is unavailable.",
@@ -117,6 +121,7 @@ export default {
   "ru": {
     "information": "Информация",
     "demoFolder": "Демо",
+    "droppedFolder": "Перетащенные файлы",
     "openFile": "Открыть файл",
     "openFolder": "Открыть папку",
     "settings": "Настройки",
@@ -137,6 +142,8 @@ export default {
     "mipmaps": "Уровни мипов",
     "psd_channels": "Каналы",
     "vertices": "Вершины",
+    "materials": "Материалы",
+    "textures": "Текстуры",
     "triangles": "Треугольники",
     "normals": "Нормали",
     "uv": "UV",
@@ -162,7 +169,7 @@ export default {
     "reveal": "Показать в папке",
     "intro": "Просмотр файлов геймдева",
     "drop": "Перетащите файл сюда или выберите файл или папку.",
-    "dropUnavailable": "Браузер не передал путь. Выберите файл или папку кнопкой.",
+    "dropUnavailable": "Не удалось получить файлы из перетаскивания.",
     "image": "Изображения",
     "model": "Модели",
     "audio": "Звук",
@@ -215,6 +222,7 @@ export default {
     "preview_limit": "Превышен лимит предпросмотра.",
     "file_too_large": "Превышен лимит предпросмотра.",
     "image_too_large": "Превышен лимит декодирования изображения.",
+    "invalid_request": "Некорректный запрос.",
     "internal_error": "Не удалось показать файл.",
     "settings_error": "Не удалось сохранить настройки.",
     "webgl_error": "WebGL недоступен.",
@@ -230,4 +238,6 @@ export default {
     "sample": "Съешь ещё этих мягких французских булок."
   }
 };
+
+
 
