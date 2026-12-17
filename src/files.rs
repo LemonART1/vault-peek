@@ -171,13 +171,17 @@ pub fn scan_folder(dir: &Path, cap: usize) -> AppResult<ScanResult> {
             Err(_) => continue,
         };
         let path = item.path();
-        if is_reparse_point(&path) {
+        // On Windows DirEntry carries the metadata returned by directory enumeration.
+        let Ok(metadata) = item.metadata() else {
             continue;
-        }
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
         };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if metadata.file_attributes() & 0x400 != 0 {
+                continue;
+            }
+        }
         if !metadata.is_file() {
             continue;
         }

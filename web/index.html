@@ -1,2 +1,48 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vault Peek</title><body>Vault Peek</body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault Peek</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="panel chrome">
+    <span class="mark" id="mark" aria-hidden="true"></span>
+    <div class="identity"><span id="filename">Vault Peek</span><span id="summary" class="mono"></span></div>
+    <div class="header-controls">
+      <button id="open-file"></button><button id="open-folder"></button>
+      <span class="separator"></span>
+      <div class="languages" aria-label="Language"><button id="en">EN</button><button id="ru">RU</button></div>
+      <span class="separator"></span>
+      <button id="info" aria-controls="inspector"></button><button id="settings"></button><button id="help"></button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section id="stage" aria-live="polite">
+      <div id="toolstrip" class="panel chrome" hidden></div>
+      <div id="viewport"></div>
+      <output id="readout" class="panel chrome mono" hidden></output>
+    </section>
+    <aside id="inspector" class="panel chrome" hidden>
+      <div class="aside-title"><h2 data-label="information"></h2><span id="type" class="mono"></span></div>
+      <dl id="properties"></dl>
+      <div id="file-actions"><button id="reveal"></button><button id="copy"></button></div>
+    </aside>
+  </main>
+  <footer id="library" class="panel chrome" hidden>
+    <div class="strip-controls">
+      <span id="count" class="mono"></span>
+      <select id="filter"></select><select id="sort"></select>
+      <button id="previous"></button><button id="next"></button>
+    </div>
+    <div id="strip"></div>
+  </footer>
+  <dialog id="dialog" class="panel">
+    <div class="aside-title"><h2 id="dialog-title"></h2><form method="dialog"><button id="close-dialog"></button></form></div>
+    <div id="dialog-body"></div>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>

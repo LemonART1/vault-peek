@@ -47,6 +47,7 @@ struct Catalog {
     selected: Option<usize>,
     truncated: bool,
     error: Option<&'static str>,
+    demo: bool,
 }
 
 struct State {
@@ -228,6 +229,9 @@ pub fn run(options: Options) -> io::Result<()> {
         && let Err(error) = state.open(path)
     {
         lock(&state.catalog).error = Some(error.code);
+    }
+    if options.demo && options.path.is_none() {
+        lock(&state.catalog).demo = true;
     }
     if !options.serve_only {
         fs::write(&record, serde_json::to_vec(&state.instance)?)?;
@@ -487,6 +491,31 @@ fn static_file(path: &str) -> AppResult<Reply> {
             "text/html; charset=utf-8",
             include_bytes!("../web/index.html"),
         ),
+        "/app.css" => ("text/css; charset=utf-8", include_bytes!("../web/app.css")),
+        "/app.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/app.js"),
+        ),
+        "/strings.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/strings.js"),
+        ),
+        "/icons.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/icons.js"),
+        ),
+        "/model.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/model.js"),
+        ),
+        "/vendor/three.module.min.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/vendor/three.module.min.js"),
+        ),
+        "/vendor/OrbitControls.js" => (
+            "text/javascript; charset=utf-8",
+            include_bytes!("../web/vendor/OrbitControls.js"),
+        ),
         _ => return Err(AppError::new("not_found")),
     };
     Ok(Reply::bytes(200, kind, bytes.to_vec()))
@@ -518,6 +547,41 @@ fn post(request: &mut Request, state: &State) -> AppResult<Reply> {
     let value = match name.as_str() {
         "state" => json!(*lock(&state.catalog)),
         "lang" => state.language(body["set"].as_str())?,
+        "settings" => {
+            let path = state.folder.join("settings.json");
+            if let Some(set) = body["set"].as_object() {
+                let mut settings = serde_json::Map::new();
+                for (key, values) in [
+                    ("background", &["dark", "light", "checker", "custom"][..]),
+                    ("layout", &["bottom", "left"][..]),
+                    ("mode", &["lit", "matcap", "wire", "normals", "uvCheck"][..]),
+                ] {
+                    if let Some(value) = set
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .filter(|value| values.contains(value))
+                    {
+                        settings.insert(key.to_owned(), json!(value));
+                    }
+                }
+                if let Some(color) = set.get("color").and_then(Value::as_str)
+                    && color.len() == 7
+                    && color.starts_with('#')
+                    && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                {
+                    settings.insert("color".to_owned(), json!(color));
+                }
+                if let Some(rotate) = set.get("rotate").and_then(Value::as_bool) {
+                    settings.insert("rotate".to_owned(), json!(rotate));
+                }
+                fs::write(&path, Value::Object(settings).to_string())
+                    .map_err(|e| io_error("settings_error", e))?;
+            }
+            fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_else(|| json!({}))
+        }
         "forward" => {
             if let Some(path) = body["path"].as_str()
                 && let Err(error) = state.open(Path::new(path))
@@ -658,7 +722,8 @@ fn preview(state: &State, entry: FileEntry, query: &str) -> AppResult<Reply> {
             if mode == "info" {
                 return Ok(Reply::json(200, info));
             }
-            let side = if mode == "full" || image.width.max(image.height) <= image_view::LARGE_SIDE
+            let side = if query_item(query, "full") == Some("1")
+                || image.width.max(image.height) <= image_view::LARGE_SIDE
             {
                 image.width.max(image.height)
             } else {
@@ -682,6 +747,13 @@ fn preview(state: &State, entry: FileEntry, query: &str) -> AppResult<Reply> {
                     )
                 }
             };
+            if mode == "rgba" {
+                let mut reply = Reply::bytes(200, "application/octet-stream", pixels);
+                reply.header("X-Width", &width.to_string());
+                reply.header("X-Height", &height.to_string());
+                reply.header("X-Image-Info", &info.to_string());
+                return Ok(reply);
+            }
             let mut reply = Reply::bytes(
                 200,
                 "image/png",
@@ -773,4 +845,27 @@ mod tests {
             assert_eq!(lock(&state.catalog).selected, Some(1));
         });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn translations_have_identical_nonempty_keys() {
+    let source = include_str!("../web/strings.js");
+    let entries: Value = serde_json::from_str(
+        source
+            .trim()
+            .strip_prefix("export default ")
+            .unwrap()
+            .strip_suffix(';')
+            .unwrap(),
+    )
+    .unwrap();
+    let en = entries["en"].as_object().unwrap();
+    let ru = entries["ru"].as_object().unwrap();
+    assert_eq!(en.keys().collect::<Vec<_>>(), ru.keys().collect::<Vec<_>>());
+    assert!(
+        en.values()
+            .chain(ru.values())
+            .all(|entry| entry.as_str().is_some_and(|value| !value.trim().is_empty()))
+    );
 }
