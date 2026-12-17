@@ -21,6 +21,7 @@ LicenseFile=..\LICENSE
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+ShowLanguageDialog=auto
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=yes
 
