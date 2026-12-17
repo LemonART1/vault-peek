@@ -15,16 +15,17 @@ fn main() -> std::process::ExitCode {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "Vault Peek {}\nUsage: VaultPeek.exe [--serve-only] [--demo] [FILE_OR_FOLDER]",
+                    "Vault Peek {}\nUsage: VaultPeek.exe [--serve-only] [--demo] [FILE_OR_FOLDER...]",
                     env!("CARGO_PKG_VERSION")
                 );
                 return std::process::ExitCode::SUCCESS;
             }
-            _ if invalid(&arg) || options.path.is_some() => {
+            _ if invalid(&arg) => {
                 eprintln!("Invalid argument. See --help.");
                 return std::process::ExitCode::FAILURE;
             }
-            _ => options.path = Some(PathBuf::from(arg)),
+            _ if options.path.is_none() => options.path = Some(PathBuf::from(arg)),
+            _ => options.more.push(PathBuf::from(arg)),
         }
     }
     match vault_peek::server::run(options) {

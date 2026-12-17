@@ -30,6 +30,8 @@ use crate::{
 #[derive(Default)]
 pub struct Options {
     pub path: Option<PathBuf>,
+    /// Further files named on the command line, added to the list after `path`.
+    pub more: Vec<PathBuf>,
     pub serve_only: bool,
     pub demo: bool,
 }
@@ -260,6 +262,9 @@ pub fn run(options: Options) -> io::Result<()> {
                             && let Ok(instance) = serde_json::from_slice(&instance)
                             && forward(&instance, options.path.as_deref()).is_ok()
                         {
+                            for extra in &options.more {
+                                let _ = forward(&instance, Some(extra));
+                            }
                             delivered = true;
                             break;
                         }
@@ -300,7 +305,14 @@ pub fn run(options: Options) -> io::Result<()> {
         .path
         .as_deref()
         .or_else(|| options.demo.then_some(demo_folder.as_path()));
-    if let Some(path) = initial
+    if let (Some(first), false) = (initial, options.more.is_empty()) {
+        // Several files named explicitly: show exactly those, no folder context.
+        let mut all = vec![first.to_path_buf()];
+        all.extend(options.more.iter().cloned());
+        if let Err(error) = state.add(&all) {
+            lock(&state.catalog).error = Some(error.code);
+        }
+    } else if let Some(path) = initial
         && let Err(error) = state.open(path)
     {
         lock(&state.catalog).error = Some(error.code);
